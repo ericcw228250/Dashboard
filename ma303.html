@@ -1,0 +1,2291 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>富寶花園 (MA303) 即時巴士及天氣看板</title>
+  <style>
+    /* ==========================================================================
+       1. 設計系統變數與基礎重設 (100% 獨立純 CSS，零外部依賴)
+       ========================================================================== */
+    :root {
+      --bg-obsidian: #070a10;
+      --bg-card: rgba(17, 22, 34, 0.88);
+      --bg-card-inner: rgba(10, 14, 23, 0.78);
+      --bg-slot-hero: rgba(20, 27, 43, 0.82);
+      --bg-slot-row: rgba(11, 15, 25, 0.72);
+      --bg-slot-empty: rgba(11, 15, 25, 0.42);
+
+      --border-hairline: rgba(255, 255, 255, 0.08);
+      --border-elevated: rgba(255, 255, 255, 0.14);
+      --highlight-glass: rgba(255, 255, 255, 0.07);
+
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+
+      /* 路線主題色彩 */
+      --route-87d: #f59e0b;
+      --route-87d-soft: rgba(245, 158, 11, 0.16);
+      --route-87k: #38bdf8;
+      --route-87k-soft: rgba(56, 189, 248, 0.16);
+      --route-86k: #10b981;
+      --route-86k-soft: rgba(16, 185, 129, 0.16);
+
+      /* 緊急度色彩 */
+      --eta-arriving: #fb923c;
+      --eta-soon: #34d399;
+      --eta-normal: #7dd3fc;
+
+      --radius-2xl: 22px;
+      --radius-xl: 16px;
+      --radius-lg: 12px;
+      --radius-pill: 999px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      background-color: var(--bg-obsidian);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang HK", "Hiragino Sans CNS", "Microsoft JhengHei", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
+
+    /* 背景三色微光氛圍層 (呼應 87D 琥珀、87K 天藍、86K 翠綠) */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 14% 18%, rgba(245, 158, 11, 0.11) 0%, transparent 42%),
+        radial-gradient(circle at 50% 88%, rgba(56, 189, 248, 0.09) 0%, transparent 45%),
+        radial-gradient(circle at 88% 16%, rgba(16, 185, 129, 0.10) 0%, transparent 42%);
+    }
+
+    /* ==========================================================================
+       2. 頂部 20 秒自動更新發光進度條
+       ========================================================================== */
+    .refresh-track {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.04);
+      z-index: 100;
+      overflow: hidden;
+    }
+
+    .refresh-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--route-87d) 0%, var(--route-87k) 52%, var(--route-86k) 100%);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.7);
+      transition: width 0.15s linear;
+    }
+
+    /* ==========================================================================
+       3. 自適應版面架構 (桌面 / 橫向 iPad 零捲動全屏；手機直向順暢捲動)
+       ========================================================================== */
+    .dashboard-wrap {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 1760px;
+      margin: 0 auto;
+      min-height: 100dvh;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .top-bar-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .routes-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      flex: 1;
+    }
+
+    /* >= 900px 桌面與橫向掛牆 iPad：全畫面零捲動 3 欄等寬看板 */
+    @media (min-width: 900px) and (min-height: 580px) {
+      html, body {
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
+      }
+
+      .dashboard-wrap {
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        padding: clamp(14px, 2vh, 24px) clamp(16px, 2.2vw, 30px);
+        gap: clamp(12px, 1.8vh, 20px);
+      }
+
+      .top-bar-grid {
+        grid-template-columns: 1.32fr 1fr;
+        gap: clamp(12px, 1.6vw, 20px);
+      }
+
+      .routes-grid {
+        min-height: 0;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: clamp(12px, 1.6vw, 20px);
+      }
+    }
+
+    /* 寬螢幕但高度較矮時保留 3 欄並允許自然垂直捲動 */
+    @media (min-width: 900px) and (max-height: 579px) {
+      .top-bar-grid {
+        grid-template-columns: 1.3fr 1fr;
+        gap: 16px;
+      }
+      .routes-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+      }
+    }
+
+    /* ==========================================================================
+       4. 玻璃擬態卡片基礎與頂部資訊列 (車站身分 + 時鐘 + 沙田天氣 + 控制鍵)
+       ========================================================================== */
+    .glass-card {
+      background: linear-gradient(165deg, rgba(20, 26, 40, 0.92) 0%, rgba(12, 16, 26, 0.95) 100%);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-2xl);
+      box-shadow:
+        0 16px 38px -14px rgba(0, 0, 0, 0.72),
+        inset 0 1px 0 var(--highlight-glass);
+    }
+
+    /* 左上：富寶花園 MA303 車站識別與數位時鐘 */
+    .station-clock-card {
+      padding: clamp(14px, 1.8vh, 20px) clamp(16px, 1.8vw, 24px);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .header-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .station-identity {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pole-code-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: var(--radius-pill);
+      background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
+      border: 1px solid rgba(252, 165, 165, 0.35);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      box-shadow: 0 2px 10px rgba(220, 38, 38, 0.32);
+    }
+
+    .station-main-name {
+      font-size: clamp(16px, 2vh, 20px);
+      font-weight: 800;
+      color: #ffffff;
+      letter-spacing: -0.01em;
+    }
+
+    .direction-guard-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: #6ee7b7;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+
+    /* 連線狀態膠囊 */
+    .conn-pill {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 11px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: #cbd5e1;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .conn-pill:hover {
+      background: rgba(255, 255, 255, 0.09);
+      border-color: rgba(255, 255, 255, 0.2);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65);
+      animation: pulseDotGreen 2.2s infinite;
+      flex-shrink: 0;
+    }
+
+    .status-dot.is-proxy {
+      background: #f59e0b;
+      animation: pulseDotAmber 2.2s infinite;
+    }
+
+    .status-dot.is-syncing {
+      background: #38bdf8;
+      animation: none;
+    }
+
+    .status-dot.is-error {
+      background: #ef4444;
+      animation: none;
+    }
+
+    @keyframes pulseDotGreen {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); }
+      70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+
+    @keyframes pulseDotAmber {
+      0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.65); }
+      70% { box-shadow: 0 0 0 7px rgba(245, 158, 11, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+    }
+
+    .clock-and-stop-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .clock-display {
+      display: flex;
+      align-items: baseline;
+      line-height: 0.94;
+    }
+
+    .clock-hm {
+      font-size: clamp(36px, 5.2vh, 56px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: #ffffff;
+    }
+
+    .clock-sec {
+      font-size: clamp(20px, 2.7vh, 28px);
+      font-weight: 700;
+      color: var(--route-87d);
+      margin-left: 3px;
+    }
+
+    .date-subtext {
+      font-size: clamp(12px, 1.5vh, 14px);
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-top: 5px;
+    }
+
+    .stop-id-caption {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      padding: 5px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: color 0.18s ease, border-color 0.18s ease;
+    }
+
+    .stop-id-caption:hover {
+      color: #cbd5e1;
+      border-color: rgba(255, 255, 255, 0.15);
+    }
+
+    /* 右上：沙田即時天氣與實用掛牆控制按鈕 */
+    .weather-controls-card {
+      padding: clamp(14px, 1.8vh, 20px) clamp(16px, 1.8vw, 24px);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .weather-top-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .hko-station-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #e2e8f0;
+    }
+
+    .action-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .ctrl-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(255, 255, 255, 0.055);
+      color: #e2e8f0;
+      border-radius: 11px;
+      padding: 7px 11px;
+      font-size: 12px;
+      font-weight: 700;
+      font-family: inherit;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      line-height: 1;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.22);
+      transform: translateY(-1px);
+    }
+
+    .ctrl-btn:active {
+      transform: translateY(0);
+    }
+
+    .ctrl-btn.is-active {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: rgba(245, 158, 11, 0.5);
+      color: #fcd34d;
+    }
+
+    .ctrl-btn svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    .spin-anim {
+      animation: spin360 0.75s linear infinite;
+    }
+
+    @keyframes spin360 {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .weather-body-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .weather-temp-cluster {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .weather-svg-frame {
+      width: clamp(44px, 5.8vh, 54px);
+      height: clamp(44px, 5.8vh, 54px);
+      border-radius: 15px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .weather-svg-frame svg {
+      width: 70%;
+      height: 70%;
+    }
+
+    .temp-reading {
+      display: flex;
+      align-items: baseline;
+      line-height: 0.95;
+    }
+
+    .temp-digits {
+      font-size: clamp(32px, 4.6vh, 48px);
+      font-weight: 800;
+      color: var(--eta-soon);
+      letter-spacing: -0.03em;
+    }
+
+    .temp-deg {
+      font-size: clamp(16px, 2.2vh, 22px);
+      font-weight: 700;
+      color: rgba(52, 211, 153, 0.85);
+      margin-left: 2px;
+    }
+
+    .weather-pills-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+    }
+
+    .humidity-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(56, 189, 248, 0.11);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      color: #bae6fd;
+    }
+
+    .warnings-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 5px;
+    }
+
+    .warn-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2.5px 9px;
+      border-radius: var(--radius-pill);
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid transparent;
+    }
+
+    .warn-calm {
+      background: rgba(255, 255, 255, 0.035);
+      border-color: rgba(255, 255, 255, 0.07);
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    .warn-amber {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+
+    .warn-red {
+      background: rgba(239, 68, 68, 0.2);
+      border-color: rgba(239, 68, 68, 0.48);
+      color: #fecaca;
+    }
+
+    .warn-black {
+      background: rgba(24, 24, 27, 0.95);
+      border-color: rgba(248, 113, 113, 0.65);
+      color: #fca5a5;
+    }
+
+    .warn-purple {
+      background: rgba(168, 85, 247, 0.22);
+      border-color: rgba(192, 132, 252, 0.5);
+      color: #e9d5ff;
+    }
+
+    /* ==========================================================================
+       5. 三大巴士路線卡片 (87D / 87K / 86K) 及未來 3 班車階層設計
+       ========================================================================== */
+    .route-card {
+      position: relative;
+      overflow: hidden;
+      padding: clamp(14px, 2vh, 22px) clamp(15px, 1.7vw, 22px);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: clamp(10px, 1.5vh, 16px);
+      transition: border-color 0.2s ease;
+    }
+
+    /* 卡片頂部專屬路線色光條 */
+    .route-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: var(--route-accent, #f59e0b);
+      opacity: 0.92;
+    }
+
+    .route-card[data-route="87D"] {
+      --route-accent: var(--route-87d);
+      --route-accent-soft: var(--route-87d-soft);
+    }
+
+    .route-card[data-route="87K"] {
+      --route-accent: var(--route-87k);
+      --route-accent-soft: var(--route-87k-soft);
+    }
+
+    .route-card[data-route="86K"] {
+      --route-accent: var(--route-86k);
+      --route-accent-soft: var(--route-86k-soft);
+    }
+
+    .route-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: clamp(10px, 1.3vh, 14px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      flex-shrink: 0;
+    }
+
+    .route-head-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .route-number-badge {
+      padding: 6px 13px;
+      border-radius: 13px;
+      font-size: clamp(24px, 3.4vh, 34px);
+      font-weight: 900;
+      line-height: 1;
+      letter-spacing: -0.025em;
+      color: #ffffff;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.03));
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow:
+        0 6px 18px -6px rgba(0, 0, 0, 0.6),
+        inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .route-card[data-route="87D"] .route-number-badge {
+      background: linear-gradient(145deg, rgba(245, 158, 11, 0.28), rgba(180, 83, 9, 0.18));
+      border-color: rgba(245, 158, 11, 0.5);
+      color: #fef3c7;
+    }
+
+    .route-card[data-route="87K"] .route-number-badge {
+      background: linear-gradient(145deg, rgba(56, 189, 248, 0.26), rgba(3, 105, 161, 0.18));
+      border-color: rgba(56, 189, 248, 0.48);
+      color: #e0f2fe;
+    }
+
+    .route-card[data-route="86K"] .route-number-badge {
+      background: linear-gradient(145deg, rgba(16, 185, 129, 0.26), rgba(4, 120, 87, 0.18));
+      border-color: rgba(16, 185, 129, 0.48);
+      color: #d1fae5;
+    }
+
+    .route-dest-group {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .route-dest-main {
+      font-size: clamp(18px, 2.3vh, 23px);
+      font-weight: 800;
+      color: #ffffff;
+      line-height: 1.15;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .dest-arrow {
+      font-size: 0.78em;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-right: 4px;
+    }
+
+    .route-via-subtitle {
+      font-size: clamp(11.5px, 1.4vh, 13px);
+      font-weight: 500;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kmb-op-tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: #cbd5e1;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* 未來 3 班車容器 */
+    .departures-stack {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: 1.45fr 1fr 1fr;
+      gap: clamp(8px, 1.2vh, 12px);
+    }
+
+    /* 第 1 班 (頭班車 Hero 區塊) */
+    .slot-hero {
+      background: linear-gradient(155deg, rgba(24, 33, 52, 0.9) 0%, rgba(14, 20, 33, 0.92) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: var(--radius-xl);
+      padding: clamp(12px, 1.8vh, 18px) clamp(14px, 1.5vw, 18px);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      position: relative;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .slot-hero.has-live {
+      border-color: rgba(255, 255, 255, 0.15);
+    }
+
+    .slot-hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .seq-pill-hero {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 11.5px;
+      font-weight: 800;
+      background: var(--route-accent-soft);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .seq-pill-hero::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--route-accent);
+    }
+
+    .slot-hero-main {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .hero-countdown-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      line-height: 0.95;
+    }
+
+    .hero-mins-num {
+      font-size: clamp(38px, 5.8vh, 58px);
+      font-weight: 900;
+      letter-spacing: -0.035em;
+    }
+
+    .hero-mins-unit {
+      font-size: clamp(15px, 2vh, 19px);
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    /* 緊急度配色 */
+    .tone-arriving {
+      color: var(--eta-arriving);
+      text-shadow: 0 0 22px rgba(251, 146, 60, 0.32);
+    }
+
+    .tone-soon {
+      color: var(--eta-soon);
+      text-shadow: 0 0 20px rgba(52, 211, 153, 0.25);
+    }
+
+    .tone-normal {
+      color: #f8fafc;
+    }
+
+    .arriving-pulse-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 13px;
+      background: rgba(251, 146, 60, 0.16);
+      border: 1px solid rgba(251, 146, 60, 0.52);
+      color: #fdba74;
+      font-size: clamp(20px, 2.8vh, 27px);
+      font-weight: 900;
+      animation: softPulse 1.35s ease-in-out infinite;
+    }
+
+    .arriving-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #fb923c;
+      flex-shrink: 0;
+    }
+
+    @keyframes softPulse {
+      0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+        box-shadow: 0 0 18px rgba(251, 146, 60, 0.24);
+      }
+      50% {
+        opacity: 0.72;
+        transform: scale(0.985);
+        box-shadow: 0 0 4px rgba(251, 146, 60, 0.08);
+      }
+    }
+
+    .hero-clock-box {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
+
+    .hero-clock-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .hero-clock-time {
+      font-size: clamp(17px, 2.3vh, 22px);
+      font-weight: 800;
+      color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.055);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      padding: 3px 10px;
+      border-radius: 9px;
+    }
+
+    /* 備註標籤 (實時預報 vs 原定班次 / 尾班車) */
+    .rmk-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2.5px 8px;
+      border-radius: var(--radius-pill);
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .rmk-gps {
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.34);
+      color: #6ee7b7;
+    }
+
+    .rmk-scheduled {
+      background: rgba(245, 158, 11, 0.15);
+      border: 1px solid rgba(245, 158, 11, 0.36);
+      color: #fcd34d;
+    }
+
+    /* 第 2 班 & 第 3 班 結構化列 */
+    .slot-sub-row {
+      background: var(--bg-slot-row);
+      border: 1px solid rgba(255, 255, 255, 0.065);
+      border-radius: var(--radius-lg);
+      padding: clamp(9px, 1.3vh, 13px) clamp(12px, 1.4vw, 16px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      transition: background-color 0.18s ease, border-color 0.18s ease;
+    }
+
+    .slot-sub-row:hover {
+      background: rgba(16, 22, 36, 0.88);
+      border-color: rgba(255, 255, 255, 0.12);
+    }
+
+    .slot-sub-row.is-placeholder {
+      background: var(--bg-slot-empty);
+      border-style: dashed;
+      border-color: rgba(255, 255, 255, 0.06);
+    }
+
+    .sub-row-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .seq-tag-sub {
+      font-size: 11.5px;
+      font-weight: 800;
+      padding: 2.5px 8px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.065);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: #cbd5e1;
+      flex-shrink: 0;
+    }
+
+    .sub-eta-clock {
+      font-size: clamp(14px, 1.85vh, 17px);
+      font-weight: 700;
+      color: #e2e8f0;
+    }
+
+    .sub-eta-clock-suffix {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-left: 3px;
+    }
+
+    .sub-row-right {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+      flex-shrink: 0;
+      text-align: right;
+    }
+
+    .sub-mins-num {
+      font-size: clamp(20px, 2.8vh, 27px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .sub-mins-unit {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    .sub-arriving-pill {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--eta-arriving);
+      padding: 3px 9px;
+      border-radius: 8px;
+      background: rgba(251, 146, 60, 0.14);
+      border: 1px solid rgba(251, 146, 60, 0.4);
+    }
+
+    .empty-hero-state {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .empty-hero-title {
+      font-size: clamp(18px, 2.3vh, 22px);
+      font-weight: 800;
+      color: var(--text-secondary);
+    }
+
+    .empty-hero-desc {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    .placeholder-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    /* 載入骨架動畫 */
+    @keyframes shimmerBg {
+      0% { background-position: -200% 0; }
+      100% { background-position: 200% 0; }
+    }
+
+    .skeleton-pill {
+      height: 28px;
+      width: 105px;
+      border-radius: 9px;
+      background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.11) 50%, rgba(255,255,255,0.04) 75%);
+      background-size: 200% 100%;
+      animation: shimmerBg 1.4s infinite linear;
+    }
+
+    /* 浮動提示訊息 (Toast) */
+    .toast-container {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translate(-50%, 14px);
+      z-index: 300;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.24s ease, transform 0.24s ease;
+    }
+
+    .toast-container.is-shown {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    .toast-box {
+      background: rgba(15, 21, 34, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: var(--radius-pill);
+      padding: 9px 16px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #f8fafc;
+      max-width: 92vw;
+    }
+
+    @media (max-width: 520px) {
+      .hide-label-mobile {
+        display: none;
+      }
+      .weather-pills-right {
+        align-items: flex-end;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 頂部 20 秒自動刷新進度條 -->
+  <div class="refresh-track" aria-hidden="true">
+    <div id="refresh-bar" class="refresh-bar"></div>
+  </div>
+
+  <!-- 主看板容器 -->
+  <main class="dashboard-wrap">
+
+    <!-- ==================== 頂部資訊列：富寶花園 MA303 車站時鐘 + 沙田天氣 ==================== -->
+    <header class="top-bar-grid">
+
+      <!-- 左側：車站識別、方向過濾標示、即時時鐘與連線狀態 -->
+      <section class="glass-card station-clock-card">
+        <div class="header-meta-row">
+          <div class="station-identity">
+            <span class="pole-code-pill">MA303</span>
+            <h1 class="station-main-name">富寶花園</h1>
+            <span class="direction-guard-pill" title="已嚴格過濾往馬鞍山、烏溪沙、錦英苑及利安方向班次">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+              只顯示出市區／沙田／大學站方向
+            </span>
+          </div>
+
+          <button id="btn-conn-status" type="button" class="conn-pill" title="點擊立即同步最新班次">
+            <span id="conn-dot" class="status-dot is-syncing"></span>
+            <span id="conn-label">正在定位 MA303 站柱...</span>
+          </button>
+        </div>
+
+        <div class="clock-and-stop-row">
+          <div>
+            <div class="clock-display">
+              <span id="clock-hm" class="clock-hm">00:00</span>
+              <span id="clock-sec" class="clock-sec">:00</span>
+            </div>
+            <div id="clock-date" class="date-subtext">----年--月--日 星期-</div>
+          </div>
+
+          <button id="btn-reverify-stop" type="button" class="stop-id-caption" title="點擊重新核對九巴官方站柱編號">
+            <span id="resolved-stop-info">站柱定位中 · SADDLE RIDGE GARDEN (MA303)</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 右側：天文台沙田即時天氣、生效警告與控制列 -->
+      <section class="glass-card weather-controls-card">
+        <div class="weather-top-bar">
+          <div class="hko-station-tag">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
+              <circle cx="12" cy="10" r="3"/>
+            </svg>
+            <span id="weather-station-title">沙田測站 · 天文台即時天氣</span>
+          </div>
+
+          <div class="action-buttons">
+            <button id="btn-refresh" type="button" class="ctrl-btn" title="立即更新巴士到站時間與天氣">
+              <svg id="icon-refresh" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                <polyline points="21 3 21 9 15 9"/>
+              </svg>
+              <span>立即更新</span>
+            </button>
+
+            <button id="btn-wakelock" type="button" class="ctrl-btn" title="保持螢幕常亮不休眠">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4"/>
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41-1.41"/>
+              </svg>
+              <span id="wakelock-label" class="hide-label-mobile">螢幕常亮</span>
+            </button>
+
+            <button id="btn-fullscreen" type="button" class="ctrl-btn" title="切換全螢幕看板模式">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+              </svg>
+              <span class="hide-label-mobile">全螢幕</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="weather-body-row">
+          <div class="weather-temp-cluster">
+            <div id="weather-icon-box" class="weather-svg-frame" aria-hidden="true"></div>
+            <div class="temp-reading">
+              <span id="weather-temp" class="temp-digits">--</span>
+              <span class="temp-deg">°C</span>
+            </div>
+          </div>
+
+          <div class="weather-pills-right">
+            <div class="humidity-badge">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
+              </svg>
+              <span>相對濕度 <strong id="weather-humidity">--%</strong></span>
+            </div>
+            <div id="weather-warnings" class="warnings-row">
+              <span class="warn-chip warn-calm">讀取天文台資料中...</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </header>
+
+    <!-- ==================== 三大指定路線看板 (87D / 87K / 86K，每線顯示未來 3 班車) ==================== -->
+    <section id="routes-grid" class="routes-grid" aria-live="polite">
+      <!-- 由 JS 即時渲染 87D、87K、86K 三欄卡片 -->
+    </section>
+
+  </main>
+
+  <!-- 輕量級浮動訊息提示 -->
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite">
+    <div class="toast-box">
+      <span id="toast-dot" style="width: 8px; height: 8px; border-radius: 50%; background: #10b981; flex-shrink: 0;"></span>
+      <span id="toast-msg">提示訊息</span>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* ========================================================================
+         1. 安全快取儲存封裝 (safeStorage)
+            兼容一般瀏覽器 localStorage 及沙盒 iframe / Safari 無痕模式記憶體後備
+         ======================================================================== */
+      const memoryCache = new Map();
+
+      const safeStorage = {
+        getItem(key) {
+          try {
+            if (window.localStorage) {
+              const val = window.localStorage.getItem(key);
+              if (val !== null) return val;
+            }
+          } catch (e) {}
+          return memoryCache.has(key) ? memoryCache.get(key) : null;
+        },
+        setItem(key, value) {
+          const str = String(value);
+          memoryCache.set(key, str);
+          try {
+            if (window.localStorage) window.localStorage.setItem(key, str);
+          } catch (e) {}
+        },
+        removeItem(key) {
+          memoryCache.delete(key);
+          try {
+            if (window.localStorage) window.localStorage.removeItem(key);
+          } catch (e) {}
+        },
+        getJSON(key, fallback) {
+          const raw = this.getItem(key);
+          if (!raw) return fallback;
+          try {
+            return JSON.parse(raw);
+          } catch (e) {
+            return fallback;
+          }
+        },
+        setJSON(key, obj) {
+          try {
+            this.setItem(key, JSON.stringify(obj));
+          } catch (e) {}
+        }
+      };
+
+      /* ========================================================================
+         2. 系統常數與鎖定之 3 條富寶花園 (MA303) 目標路線
+         ======================================================================== */
+      const KMB_BASE = 'https://data.etabus.gov.hk/v1/transport/kmb';
+      const HKO_RHRREAD_URL = 'https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=rhrread&lang=tc';
+      const HKO_WARNSUM_URL = 'https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=warnsum&lang=tc';
+
+      const CACHE_KEY_MA303 = 'kmb_ma303_stop_bundle_v1';
+      const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+      const REFRESH_INTERVAL_MS = 20000; // 每 20 秒自動刷新
+
+      // 嚴格鎖定 87D、87K、86K 三條路線與顯示資訊
+      const TARGET_ROUTES = [
+        {
+          route: '87D',
+          destDisplay: '紅磡站',
+          subtitle: '經馬鞍山市中心 · 獅子山隧道 · 旺角',
+          tag: '九龍特快'
+        },
+        {
+          route: '87K',
+          destDisplay: '大學站',
+          subtitle: '經馬鞍山市中心 · 恆安 · 港鐵大學站',
+          tag: '港鐵接駁'
+        },
+        {
+          route: '86K',
+          destDisplay: '沙田站',
+          subtitle: '經馬鞍山市中心 · 濱景花園 · 港鐵沙田站',
+          tag: '沙田市中心'
+        }
+      ];
+
+      // 嚴格拒絕往馬鞍山／烏溪沙內區方向的終點站關鍵字
+      const FORBIDDEN_MOS_DEST_REGEX = /馬鞍山|烏溪沙|錦英|利安|泥涌|耀安|恆安/;
+
+      /* ========================================================================
+         3. 多重通道智慧網路連線助手 (smartFetchJson)
+            嚴守九巴 Open Data 規範：不附加自訂 Header、不附加多餘 Query 參數
+         ======================================================================== */
+      const FETCH_CHANNELS = [
+        {
+          label: '九巴官方直連',
+          isProxy: false,
+          timeoutMs: 5500,
+          wrap: (url) => url
+        },
+        {
+          label: '備援通道 A',
+          isProxy: true,
+          timeoutMs: 7000,
+          wrap: (url) => 'https://corsproxy.io/?' + encodeURIComponent(url)
+        },
+        {
+          label: '備援通道 B',
+          isProxy: true,
+          timeoutMs: 7500,
+          wrap: (url) => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(url)
+        }
+      ];
+
+      let preferredChannelIdx = 0;
+      let activeChannelIdx = 0;
+
+      async function fetchPlainJsonWithTimeout(url, timeoutMs) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const res = await fetch(url, { signal: controller.signal });
+          clearTimeout(timer);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const text = await res.text();
+          if (!text) throw new Error('Empty payload');
+          const parsed = JSON.parse(text);
+          if (!parsed || typeof parsed !== 'object') throw new Error('Malformed JSON');
+          return parsed;
+        } catch (err) {
+          clearTimeout(timer);
+          throw err;
+        }
+      }
+
+      async function smartFetchJson(cleanUrl) {
+        const order = [preferredChannelIdx];
+        for (let i = 0; i < FETCH_CHANNELS.length; i++) {
+          if (i !== preferredChannelIdx) order.push(i);
+        }
+
+        let lastError = null;
+        for (let i = 0; i < order.length; i++) {
+          const idx = order[i];
+          const ch = FETCH_CHANNELS[idx];
+          try {
+            const json = await fetchPlainJsonWithTimeout(ch.wrap(cleanUrl), ch.timeoutMs);
+            preferredChannelIdx = idx;
+            activeChannelIdx = idx;
+            return json;
+          } catch (err) {
+            lastError = err;
+          }
+        }
+        throw lastError || new Error('Network unavailable');
+      }
+
+      /* ========================================================================
+         4. 富寶花園 (MA303) 官方站柱動態解析與 80m 同向站位交叉驗證
+         ======================================================================== */
+      let stopBundle = {
+        primaryIds: [],          // 名稱含 MA303 之官方 16-hex stop_id
+        companionIds: [],        // 80 公尺內同向 (出市區/沙田/大學站) 富寶花園相鄰站柱 (如有)
+        stopNames: {},           // stop_id -> 站名
+        r87kReturnMinSeq: 10,    // 87K 循環線由錦英/利安回程往大學站的起始站序門檻
+        r87kConfirmedSeqs: []    // 87K 於富寶花園回程往大學站之精確 seq
+      };
+
+      // 計算兩組經緯度之間的直線距離 (公尺)
+      function calcDistanceMeters(lat1, lon1, lat2, lon2) {
+        const R = 6371000;
+        const toRad = (deg) => (deg * Math.PI) / 180;
+        const dLat = toRad(lat2 - lat1);
+        const dLon = toRad(lon2 - lon1);
+        const a =
+          Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+          Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+          Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+
+      function isMa303StopRecord(s) {
+        if (!s) return false;
+        const tc = String(s.name_tc || '');
+        const en = String(s.name_en || '');
+        return /MA303/i.test(tc) || /MA303/i.test(en);
+      }
+
+      function updateStopInfoCaption() {
+        const el = document.getElementById('resolved-stop-info');
+        if (!el) return;
+        const allIds = [...new Set([...stopBundle.primaryIds, ...stopBundle.companionIds])];
+        if (allIds.length === 0) {
+          el.textContent = '站柱定位中 · SADDLE RIDGE GARDEN (MA303)';
+          return;
+        }
+        const shortIds = allIds.map(id => id.slice(0, 6) + '…').join(', ');
+        const extraNote = stopBundle.companionIds.length > 0
+          ? ` (含同向相鄰站柱共 ${allIds.length} 個)`
+          : '';
+        el.textContent = `富寶花園 (MA303) · 站柱 ${shortIds}${extraNote}`;
+      }
+
+      /**
+       * 雙軌解析富寶花園 (MA303) 及 87D / 87K / 86K 同向相鄰站位：
+       * 1) 透過 /route 與 /route-stop 精準鎖定三條路線出市區／大學站／沙田方向的「富寶花園」站序與 stop_id
+       * 2) 結合 /stop 全站資料核對 MA303 精確經緯度，確保只納入同向且距離 <= 80m 的站位，絕不混入對面往烏溪沙站柱
+       */
+      async function resolveMa303StopBundle(forceRefresh) {
+        if (!forceRefresh) {
+          const cached = safeStorage.getJSON(CACHE_KEY_MA303, null);
+          if (
+            cached &&
+            cached.ts &&
+            (Date.now() - cached.ts < SEVEN_DAYS_MS) &&
+            Array.isArray(cached.primaryIds) &&
+            cached.primaryIds.length > 0
+          ) {
+            stopBundle = {
+              primaryIds: cached.primaryIds,
+              companionIds: cached.companionIds || [],
+              stopNames: cached.stopNames || {},
+              r87kReturnMinSeq: cached.r87kReturnMinSeq || 10,
+              r87kConfirmedSeqs: cached.r87kConfirmedSeqs || []
+            };
+            updateStopInfoCaption();
+            return stopBundle;
+          }
+        }
+
+        // 第一部分：查詢 87D、87K、86K 的路線方向與站序清單
+        const routeCheckTasks = [];
+        const targetCodes = ['87D', '87K', '86K'];
+        const bounds = ['outbound', 'inbound'];
+        const serviceTypes = ['1', '2'];
+
+        targetCodes.forEach(route => {
+          bounds.forEach(dir => {
+            serviceTypes.forEach(st => {
+              routeCheckTasks.push(
+                smartFetchJson(`${KMB_BASE}/route/${route}/${dir}/${st}`)
+                  .then(json => (json && json.data && json.data.route) ? {
+                    route: json.data.route,
+                    dir: dir,
+                    st: st,
+                    orig_tc: String(json.data.orig_tc || ''),
+                    dest_tc: String(json.data.dest_tc || '')
+                  } : null)
+                  .catch(() => null)
+              );
+            });
+          });
+        });
+
+        // 同步啟動 /stop 全站查詢以取得 MA303 官方座標與名稱
+        const allStopsPromise = smartFetchJson(`${KMB_BASE}/stop`)
+          .then(json => (json && Array.isArray(json.data)) ? json.data : [])
+          .catch(() => []);
+
+        const routeVariantsRaw = await Promise.all(routeCheckTasks);
+        const validOutboundVariants = routeVariantsRaw.filter(v => {
+          if (!v) return false;
+          if (v.route === '87K') {
+            // 87K 循環線 (大學站 ↺ 錦英苑) 主線為 outbound；若有特別班次往大學站亦一併保留
+            return v.dir === 'outbound' || v.dest_tc.includes('大學');
+          }
+          // 87D 及 86K：嚴格排除往馬鞍山 / 烏溪沙 / 錦英 / 利安 / 泥涌方向
+          return !FORBIDDEN_MOS_DEST_REGEX.test(v.dest_tc);
+        });
+
+        // 讀取有效路線方向的 route-stop 站序清單
+        const routeStopLists = await Promise.all(
+          validOutboundVariants.map(v =>
+            smartFetchJson(`${KMB_BASE}/route-stop/${v.route}/${v.dir}/${v.st}`)
+              .then(json => ({
+                variant: v,
+                stops: (json && Array.isArray(json.data)) ? json.data : []
+              }))
+              .catch(() => ({ variant: v, stops: [] }))
+          )
+        );
+
+        const allStopsList = await allStopsPromise;
+        const stopDict = new Map();
+        const foundPrimaryIds = new Set();
+        const stopNames = {};
+        let ma303Coords = null;
+
+        // 建立全站索引並直接搜尋名稱含 MA303 的站柱
+        for (let i = 0; i < allStopsList.length; i++) {
+          const s = allStopsList[i];
+          if (!s || !s.stop) continue;
+          stopDict.set(s.stop, s);
+          if (isMa303StopRecord(s)) {
+            foundPrimaryIds.add(s.stop);
+            stopNames[s.stop] = s.name_tc || '富寶花園 (MA303)';
+            if (!ma303Coords && s.lat && s.long) {
+              ma303Coords = { lat: Number(s.lat), lon: Number(s.long) };
+            }
+          }
+        }
+
+        // 若全站 /stop 因網路限制未能載入，則針對三條路線候選站序逐一查詢 /stop/{stop_id}
+        if (stopDict.size === 0) {
+          const candidateIds = new Set();
+          routeStopLists.forEach(({ variant, stops }) => {
+            stops.forEach(item => {
+              const seq = Number(item.seq);
+              if (variant.route === '87K') {
+                if (seq >= 8 && seq <= 20) candidateIds.add(item.stop);
+              } else if (seq <= 8) {
+                candidateIds.add(item.stop);
+              }
+            });
+          });
+
+          const fetchedDetails = await Promise.all(
+            Array.from(candidateIds).map(sid =>
+              smartFetchJson(`${KMB_BASE}/stop/${sid}`)
+                .then(json => (json && json.data) ? json.data : null)
+                .catch(() => null)
+            )
+          );
+
+          fetchedDetails.forEach(s => {
+            if (!s || !s.stop) return;
+            stopDict.set(s.stop, s);
+            if (isMa303StopRecord(s)) {
+              foundPrimaryIds.add(s.stop);
+              stopNames[s.stop] = s.name_tc || '富寶花園 (MA303)';
+              if (!ma303Coords && s.lat && s.long) {
+                ma303Coords = { lat: Number(s.lat), lon: Number(s.long) };
+              }
+            }
+          });
+        }
+
+        // 交叉核對 87D、87K、86K 的出市區／回程往大學站站序，找出同向相鄰站柱及 87K 折返點門檻
+        const companionIds = new Set();
+        let r87kReturnMinSeq = 10;
+        const r87kConfirmedSeqs = new Set();
+
+        routeStopLists.forEach(({ variant, stops }) => {
+          if (!stops.length) return;
+
+          if (variant.route === '87K') {
+            // 找出 87K 循環線在「錦英苑」或「利安」折返點的站序
+            let turnaroundSeq = Math.floor(stops.length / 2);
+            for (let i = 0; i < stops.length; i++) {
+              const meta = stopDict.get(stops[i].stop);
+              const nameTc = meta ? String(meta.name_tc || '') : '';
+              if (nameTc.includes('錦英苑') || nameTc.includes('利安')) {
+                turnaroundSeq = Math.min(turnaroundSeq, Number(stops[i].seq));
+              }
+            }
+            r87kReturnMinSeq = Math.max(8, turnaroundSeq);
+
+            // 只檢視折返點之後 (往大學站方向) 的富寶花園站位
+            stops.forEach(entry => {
+              const seq = Number(entry.seq);
+              if (seq < r87kReturnMinSeq) return;
+              const meta = stopDict.get(entry.stop);
+              if (!meta) return;
+              const tc = String(meta.name_tc || '');
+              const en = String(meta.name_en || '');
+
+              if (isMa303StopRecord(meta)) {
+                foundPrimaryIds.add(entry.stop);
+                r87kConfirmedSeqs.add(seq);
+                stopNames[entry.stop] = tc;
+              } else if (tc.includes('富寶花園') || /SADDLE RIDGE/i.test(en)) {
+                if (!ma303Coords || calcDistanceMeters(ma303Coords.lat, ma303Coords.lon, Number(meta.lat), Number(meta.long)) <= 80) {
+                  companionIds.add(entry.stop);
+                  r87kConfirmedSeqs.add(seq);
+                  stopNames[entry.stop] = tc;
+                }
+              }
+            });
+          } else {
+            // 87D (往紅磡站) 及 86K (往沙田站)：只檢視馬鞍山開出前段站位
+            stops.forEach(entry => {
+              const seq = Number(entry.seq);
+              if (seq > 10) return;
+              const meta = stopDict.get(entry.stop);
+              if (!meta) return;
+              const tc = String(meta.name_tc || '');
+              const en = String(meta.name_en || '');
+
+              if (isMa303StopRecord(meta)) {
+                foundPrimaryIds.add(entry.stop);
+                stopNames[entry.stop] = tc;
+              } else if (tc.includes('富寶花園') || /SADDLE RIDGE/i.test(en)) {
+                if (!ma303Coords || calcDistanceMeters(ma303Coords.lat, ma303Coords.lon, Number(meta.lat), Number(meta.long)) <= 80) {
+                  companionIds.add(entry.stop);
+                  stopNames[entry.stop] = tc;
+                }
+              }
+            });
+          }
+        });
+
+        // 確保 companionIds 不與 primaryIds 重複
+        foundPrimaryIds.forEach(id => companionIds.delete(id));
+
+        if (foundPrimaryIds.size > 0 || companionIds.size > 0) {
+          stopBundle = {
+            primaryIds: Array.from(foundPrimaryIds),
+            companionIds: Array.from(companionIds),
+            stopNames: stopNames,
+            r87kReturnMinSeq: r87kReturnMinSeq,
+            r87kConfirmedSeqs: Array.from(r87kConfirmedSeqs)
+          };
+          safeStorage.setJSON(CACHE_KEY_MA303, {
+            ts: Date.now(),
+            ...stopBundle
+          });
+          updateStopInfoCaption();
+        }
+
+        return stopBundle;
+      }
+
+      /* ========================================================================
+         5. 嚴格方向過濾與「未來 3 班車」計算引擎
+         ======================================================================== */
+      const hktTimeFormatter = new Intl.DateTimeFormat('zh-HK', {
+        timeZone: 'Asia/Hong_Kong',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+
+      function formatHktHHMM(ms) {
+        try {
+          return hktTimeFormatter.format(new Date(ms));
+        } catch (e) {
+          const d = new Date(ms);
+          return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        }
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      /**
+       * 嚴格驗證單筆 ETA 是否屬於「離開馬鞍山／烏溪沙」之目標方向
+       */
+      function isOutboundTargetEta(item, routeCode, stopId) {
+        if (!item || item.route !== routeCode) return false;
+        const destTc = String(item.dest_tc || '').trim();
+        const seq = Number(item.seq);
+
+        if (routeCode === '87D') {
+          if (FORBIDDEN_MOS_DEST_REGEX.test(destTc)) return false;
+          if (destTc && !/紅磡|九龍|旺角|太子|尖沙咀/.test(destTc) && seq > 10) return false;
+          return true;
+        }
+
+        if (routeCode === '86K') {
+          if (FORBIDDEN_MOS_DEST_REGEX.test(destTc)) return false;
+          if (destTc && !/沙田|火炭/.test(destTc) && seq > 10) return false;
+          return true;
+        }
+
+        if (routeCode === '87K') {
+          // 1) 若九巴明確標示往大學站，直接通過
+          if (destTc.includes('大學')) return true;
+
+          // 2) 若屬於前半程往錦英苑/利安/馬鞍山方向 (seq < 回程門檻)，嚴格剔除
+          if (Number.isFinite(seq) && seq < stopBundle.r87kReturnMinSeq) {
+            return false;
+          }
+
+          // 3) 對於循環線 87K 在 MA303 回程段 (seq >= r87kReturnMinSeq 或精確命中回程 seq)，
+          //    即使部分班次元數據仍掛載循環線折返點名稱，確認站柱為 MA303 且屬後半程回程即納入並統一顯示「往 大學站」
+          const isConfirmedSeq = stopBundle.r87kConfirmedSeqs.includes(seq);
+          const isPrimaryMa303 = stopBundle.primaryIds.includes(stopId);
+          if ((isPrimaryMa303 || isConfirmedSeq) && seq >= stopBundle.r87kReturnMinSeq) {
+            return true;
+          }
+
+          if (FORBIDDEN_MOS_DEST_REGEX.test(destTc)) return false;
+          return true;
+        }
+
+        return false;
+      }
+
+      /**
+       * 從所有已查詢站柱資料中提取指定路線的「未來 3 班車」
+       */
+      function extractNext3Buses(routeCode, stopPayloads) {
+        const candidates = [];
+        const fallbackRemarks = [];
+        const nowMs = Date.now();
+
+        for (let i = 0; i < stopPayloads.length; i++) {
+          const payload = stopPayloads[i];
+          if (!payload || !Array.isArray(payload.data)) continue;
+
+          const refMs = payload.refMs || nowMs;
+          const stopId = payload.stopId;
+
+          for (let j = 0; j < payload.data.length; j++) {
+            const row = payload.data[j];
+            if (!isOutboundTargetEta(row, routeCode, stopId)) continue;
+
+            const rmkTc = String(row.rmk_tc || '').trim();
+
+            if (row.eta) {
+              const etaMs = new Date(row.eta).getTime();
+              if (!Number.isFinite(etaMs)) continue;
+
+              const diffSec = (etaMs - refMs) / 1000;
+              // 只保留剛到站 45 秒內至未來 4 小時內的班次
+              if (diffSec < -45 || diffSec > 4 * 3600) continue;
+
+              candidates.push({
+                etaMs: etaMs,
+                normEtaMs: nowMs + diffSec * 1000,
+                diffSec: diffSec,
+                etaSeq: Number(row.eta_seq) || 99,
+                serviceType: String(row.service_type || '1'),
+                stopId: stopId,
+                rmkTc: rmkTc,
+                isScheduledOnly: rmkTc.includes('原定')
+              });
+            } else if (rmkTc) {
+              fallbackRemarks.push(rmkTc);
+            }
+          }
+        }
+
+        // 排序：時間由近至遠；若時間極接近 (15 秒內)，優先保留 GPS 實時班次而非「原定班次」
+        candidates.sort((a, b) => {
+          const delta = a.normEtaMs - b.normEtaMs;
+          if (Math.abs(delta) <= 15000 && a.isScheduledOnly !== b.isScheduledOnly) {
+            return a.isScheduledOnly ? 1 : -1;
+          }
+          return delta;
+        });
+
+        // 智慧去重：過濾跨 service_type 或同 eta_seq 於 25 秒內重複出現的影子班次，同時保留真正緊接開出的不同巴士
+        const uniqueBuses = [];
+        for (let i = 0; i < candidates.length; i++) {
+          const cur = candidates[i];
+          const isShadowDuplicate = uniqueBuses.some(kept => {
+            const gapMs = Math.abs(cur.normEtaMs - kept.normEtaMs);
+            if (gapMs <= 25000 && (cur.etaSeq === kept.etaSeq || cur.serviceType !== kept.serviceType || cur.stopId !== kept.stopId)) {
+              return true;
+            }
+            return gapMs <= 10000;
+          });
+
+          if (!isShadowDuplicate) {
+            uniqueBuses.push(cur);
+          }
+          if (uniqueBuses.length >= 3) break;
+        }
+
+        return {
+          departures: uniqueBuses.slice(0, 3),
+          serviceRemark: fallbackRemarks[0] || ''
+        };
+      }
+
+      /* ========================================================================
+         6. 視覺渲染引擎：預載骨架與三欄「頭班車 + 第 2 班 + 第 3 班」卡片
+         ======================================================================== */
+      function buildRemarkBadgeHtml(rmkTc) {
+        if (!rmkTc) {
+          return `<span class="rmk-badge rmk-gps">● 實時預報</span>`;
+        }
+        return `<span class="rmk-badge rmk-scheduled">${escapeHtml(rmkTc)}</span>`;
+      }
+
+      function renderHeroSlotHtml(bus, serviceRemark, allEmpty) {
+        if (!bus) {
+          const title = allEmpty ? '尾班車已過／暫無班次' : '暫無預報';
+          const desc = serviceRemark || '九巴系統現時未有未來 60 分鐘內之班次預報';
+          return `
+            <div class="slot-hero">
+              <div class="slot-hero-top">
+                <span class="seq-pill-hero">頭班車</span>
+                <span class="rmk-badge" style="background:rgba(255,255,255,0.05);color:#94a3b8;">待命</span>
+              </div>
+              <div class="empty-hero-state">
+                <div class="empty-hero-title">${escapeHtml(title)}</div>
+                <div class="empty-hero-desc">${escapeHtml(desc)}</div>
+              </div>
+            </div>
+          `;
+        }
+
+        const isArriving = bus.diffSec <= 45;
+        const mins = Math.max(1, Math.round(bus.diffSec / 60));
+        const clockStr = formatHktHHMM(bus.etaMs);
+
+        let countdownHtml = '';
+        if (isArriving) {
+          countdownHtml = `
+            <div class="arriving-pulse-box">
+              <span class="arriving-dot"></span>
+              <span>即將到站</span>
+            </div>
+          `;
+        } else {
+          let toneCls = 'tone-normal';
+          if (mins <= 1) toneCls = 'tone-arriving';
+          else if (mins <= 5) toneCls = 'tone-soon';
+
+          countdownHtml = `
+            <div class="hero-countdown-wrap">
+              <span class="hero-mins-num ${toneCls}">${mins}</span>
+              <span class="hero-mins-unit">分鐘</span>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="slot-hero has-live">
+            <div class="slot-hero-top">
+              <span class="seq-pill-hero">頭班車</span>
+              ${buildRemarkBadgeHtml(bus.rmkTc)}
+            </div>
+            <div class="slot-hero-main">
+              ${countdownHtml}
+              <div class="hero-clock-box">
+                <span class="hero-clock-label">預計到站時間</span>
+                <span class="hero-clock-time">${escapeHtml(clockStr)}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderSubSlotHtml(seqIndex, bus) {
+        const seqLabel = `第 ${seqIndex} 班`;
+
+        if (!bus) {
+          return `
+            <div class="slot-sub-row is-placeholder">
+              <div class="sub-row-left">
+                <span class="seq-tag-sub">${seqLabel}</span>
+                <span class="placeholder-label">暫無後續預報</span>
+              </div>
+              <div class="sub-row-right">
+                <span class="placeholder-label">--:--</span>
+              </div>
+            </div>
+          `;
+        }
+
+        const isArriving = bus.diffSec <= 45;
+        const mins = Math.max(1, Math.round(bus.diffSec / 60));
+        const clockStr = formatHktHHMM(bus.etaMs);
+
+        let rightCountdown = '';
+        if (isArriving) {
+          rightCountdown = `<span class="sub-arriving-pill">即將到站</span>`;
+        } else {
+          let toneCls = 'tone-normal';
+          if (mins <= 2) toneCls = 'tone-arriving';
+          else if (mins <= 5) toneCls = 'tone-soon';
+
+          rightCountdown = `
+            <span class="sub-mins-num ${toneCls}">${mins}</span>
+            <span class="sub-mins-unit">分鐘</span>
+          `;
+        }
+
+        return `
+          <div class="slot-sub-row">
+            <div class="sub-row-left">
+              <span class="seq-tag-sub">${seqLabel}</span>
+              <span class="sub-eta-clock">${escapeHtml(clockStr)}<span class="sub-eta-clock-suffix">到站</span></span>
+              ${buildRemarkBadgeHtml(bus.rmkTc)}
+            </div>
+            <div class="sub-row-right">
+              ${rightCountdown}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderLoadingSkeletonGrid() {
+        const grid = document.getElementById('routes-grid');
+        if (!grid) return;
+
+        grid.innerHTML = TARGET_ROUTES.map(cfg => `
+          <article class="glass-card route-card" data-route="${escapeHtml(cfg.route)}">
+            <div class="route-card-head">
+              <div class="route-head-left">
+                <div class="route-number-badge">${escapeHtml(cfg.route)}</div>
+                <div class="route-dest-group">
+                  <div class="route-dest-main"><span class="dest-arrow">往</span>${escapeHtml(cfg.destDisplay)}</div>
+                  <div class="route-via-subtitle">${escapeHtml(cfg.subtitle)}</div>
+                </div>
+              </div>
+              <span class="kmb-op-tag">${escapeHtml(cfg.tag)}</span>
+            </div>
+
+            <div class="departures-stack">
+              <div class="slot-hero">
+                <div class="slot-hero-top">
+                  <span class="seq-pill-hero">頭班車</span>
+                  <span class="placeholder-label">同步中...</span>
+                </div>
+                <div class="slot-hero-main">
+                  <div class="skeleton-pill" style="height:38px;width:130px;"></div>
+                  <div class="skeleton-pill" style="height:28px;width:76px;"></div>
+                </div>
+              </div>
+              <div class="slot-sub-row">
+                <div class="sub-row-left">
+                  <span class="seq-tag-sub">第 2 班</span>
+                  <div class="skeleton-pill" style="height:20px;width:85px;"></div>
+                </div>
+                <div class="skeleton-pill" style="height:22px;width:64px;"></div>
+              </div>
+              <div class="slot-sub-row">
+                <div class="sub-row-left">
+                  <span class="seq-tag-sub">第 3 班</span>
+                  <div class="skeleton-pill" style="height:20px;width:85px;"></div>
+                </div>
+                <div class="skeleton-pill" style="height:22px;width:64px;"></div>
+              </div>
+            </div>
+          </article>
+        `).join('');
+      }
+
+      /* ========================================================================
+         7. 即時巴士 ETA 更新主流程
+         ======================================================================== */
+      let isRefreshingBus = false;
+      let lastBusRefreshMs = Date.now();
+      let hasInitialDataRendered = false;
+
+      function setConnectionUI(state, text) {
+        const dot = document.getElementById('conn-dot');
+        const label = document.getElementById('conn-label');
+        if (!dot || !label) return;
+
+        dot.className = 'status-dot';
+        if (state === 'proxy') dot.classList.add('is-proxy');
+        else if (state === 'syncing') dot.classList.add('is-syncing');
+        else if (state === 'error') dot.classList.add('is-error');
+
+        label.textContent = text;
+      }
+
+      async function refreshBusEtas(forceResolveStops) {
+        if (isRefreshingBus) return;
+        isRefreshingBus = true;
+
+        const refreshIcon = document.getElementById('icon-refresh');
+        if (refreshIcon) refreshIcon.classList.add('spin-anim');
+
+        if (!hasInitialDataRendered) {
+          setConnectionUI('syncing', '正在同步富寶花園 (MA303) 班次...');
+        }
+
+        try {
+          if (forceResolveStops || (stopBundle.primaryIds.length === 0 && stopBundle.companionIds.length === 0)) {
+            await resolveMa303StopBundle(Boolean(forceResolveStops));
+          }
+
+          const queryStopIds = [...new Set([...stopBundle.primaryIds, ...stopBundle.companionIds])];
+          if (queryStopIds.length === 0) {
+            throw new Error('未能解析 MA303 站柱');
+          }
+
+          const settled = await Promise.allSettled(
+            queryStopIds.map(async stopId => {
+              const json = await smartFetchJson(`${KMB_BASE}/stop-eta/${stopId}`);
+              const refMs = (json && json.generated_timestamp)
+                ? (new Date(json.generated_timestamp).getTime() || Date.now())
+                : Date.now();
+              return {
+                stopId: stopId,
+                refMs: refMs,
+                data: (json && Array.isArray(json.data)) ? json.data : []
+              };
+            })
+          );
+
+          const stopPayloads = [];
+          settled.forEach(res => {
+            if (res.status === 'fulfilled' && res.value) {
+              stopPayloads.push(res.value);
+            }
+          });
+
+          if (stopPayloads.length === 0) {
+            throw new Error('九巴 ETA 介面暫無回應');
+          }
+
+          const grid = document.getElementById('routes-grid');
+          grid.innerHTML = TARGET_ROUTES.map(cfg => {
+            const { departures, serviceRemark } = extractNext3Buses(cfg.route, stopPayloads);
+            const allEmpty = departures.length === 0;
+
+            return `
+              <article class="glass-card route-card" data-route="${escapeHtml(cfg.route)}">
+                <div class="route-card-head">
+                  <div class="route-head-left">
+                    <div class="route-number-badge">${escapeHtml(cfg.route)}</div>
+                    <div class="route-dest-group">
+                      <div class="route-dest-main"><span class="dest-arrow">往</span>${escapeHtml(cfg.destDisplay)}</div>
+                      <div class="route-via-subtitle">${escapeHtml(cfg.subtitle)}</div>
+                    </div>
+                  </div>
+                  <span class="kmb-op-tag">${escapeHtml(cfg.tag)}</span>
+                </div>
+
+                <div class="departures-stack">
+                  ${renderHeroSlotHtml(departures[0] || null, serviceRemark, allEmpty)}
+                  ${renderSubSlotHtml(2, departures[1] || null)}
+                  ${renderSubSlotHtml(3, departures[2] || null)}
+                </div>
+              </article>
+            `;
+          }).join('');
+
+          hasInitialDataRendered = true;
+          const updTime = formatHktHHMM(Date.now()) + ':' + String(new Date().getSeconds()).padStart(2, '0');
+          const ch = FETCH_CHANNELS[activeChannelIdx] || FETCH_CHANNELS[0];
+          setConnectionUI(ch.isProxy ? 'proxy' : 'direct', `${ch.label} · 更新於 ${updTime}`);
+        } catch (err) {
+          setConnectionUI('error', '連線受阻 · 點此重試');
+        } finally {
+          lastBusRefreshMs = Date.now();
+          isRefreshingBus = false;
+          if (refreshIcon) {
+            setTimeout(() => refreshIcon.classList.remove('spin-anim'), 300);
+          }
+        }
+      }
+
+      /* ========================================================================
+         8. 香港天文台 (HKO) 沙田即時氣溫、濕度與生效警告
+         ======================================================================== */
+      function buildWeatherIconSvg(iconCode) {
+        const code = Number(iconCode) || 51;
+
+        if (code === 50) {
+          return `
+            <svg viewBox="0 0 32 32" fill="none">
+              <circle cx="16" cy="16" r="6.5" fill="#f59e0b" stroke="#fde047" stroke-width="1.5"/>
+              <path d="M16 3v3.5M16 25.5V29M3 16h3.5M25.5 16H29M6.8 6.8l2.5 2.5M22.7 22.7l2.5 2.5M25.2 6.8l-2.5 2.5M9.3 22.7l-2.5 2.5" stroke="#fde047" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          `;
+        }
+        if (code === 65) {
+          return `
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M9 21a6 6 0 1 1 1.2-11.9A7.5 7.5 0 0 1 24.5 12a4.8 4.8 0 0 1-.5 9.5H9Z" fill="rgba(148,163,184,0.32)" stroke="#cbd5e1" stroke-width="1.8"/>
+              <polygon points="16.5,16 12.5,23 16,23 14.5,29 20.5,21 17,21" fill="#facc15"/>
+            </svg>
+          `;
+        }
+        if (code >= 62 && code <= 64) {
+          return `
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M8.5 20.5a5.8 5.8 0 1 1 1.1-11.5A7.2 7.2 0 0 1 23.8 12a4.6 4.6 0 0 1-.4 8.5H8.5Z" fill="rgba(56,189,248,0.2)" stroke="#bae6fd" stroke-width="1.8"/>
+              <path d="M11 23.5l-1.5 4M16.5 23.5l-1.5 4M22 23.5l-1.5 4" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          `;
+        }
+        if (code >= 70 && code <= 77) {
+          return `
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M21.5 18.8A8.5 8.5 0 0 1 12.2 6.5a8.8 8.8 0 1 0 11.3 11.3c-.6.4-1.3.7-2 1Z" fill="rgba(199,210,254,0.28)" stroke="#c7d2fe" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+          `;
+        }
+        if (code === 60 || code === 61) {
+          return `
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M9 23.5a6.2 6.2 0 1 1 1.3-12.2A7.8 7.8 0 0 1 25 14.2a5 5 0 0 1-.4 9.3H9Z" fill="rgba(148,163,184,0.28)" stroke="#e2e8f0" stroke-width="1.9"/>
+            </svg>
+          `;
+        }
+        return `
+          <svg viewBox="0 0 32 32" fill="none">
+            <circle cx="12" cy="11.5" r="4.6" fill="#f59e0b" stroke="#fde047" stroke-width="1.4"/>
+            <path d="M12 4v2M12 17v2M4.5 11.5h2M6.7 6.2l1.4 1.4M17.3 6.2l-1.4 1.4" stroke="#fde047" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M11 25a5.5 5.5 0 1 1 1.1-10.9A6.8 6.8 0 0 1 25.2 17a4.3 4.3 0 0 1-.3 8H11Z" fill="rgba(226,232,240,0.26)" stroke="#f1f5f9" stroke-width="1.8"/>
+          </svg>
+        `;
+      }
+
+      function mapWarningClass(code) {
+        const c = String(code || '');
+        if (c === 'WRAINB') return 'warn-black';
+        if (c === 'WRAINR' || c === 'WHOT' || c === 'WFIRE' || c === 'WL') return 'warn-red';
+        if (c.indexOf('WTCSGNL') === 0) return 'warn-purple';
+        return 'warn-amber';
+      }
+
+      async function refreshHkoWeather() {
+        const iconBox = document.getElementById('weather-icon-box');
+        if (iconBox && !iconBox.innerHTML.trim()) {
+          iconBox.innerHTML = buildWeatherIconSvg(51);
+        }
+
+        const [rhrSettled, warnSettled] = await Promise.allSettled([
+          smartFetchJson(HKO_RHRREAD_URL),
+          smartFetchJson(HKO_WARNSUM_URL)
+        ]);
+
+        if (rhrSettled.status === 'fulfilled' && rhrSettled.value) {
+          const data = rhrSettled.value;
+          const tempArr = (data.temperature && Array.isArray(data.temperature.data)) ? data.temperature.data : [];
+
+          // 優先採用最鄰近馬鞍山富寶花園的「沙田」氣象站
+          const shaTinTemp = tempArr.find(d => d.place === '沙田');
+          const hkoTemp = tempArr.find(d => d.place === '香港天文台') || tempArr[0];
+          const chosenTemp = shaTinTemp || hkoTemp;
+
+          if (chosenTemp && chosenTemp.value !== undefined) {
+            document.getElementById('weather-temp').textContent = chosenTemp.value;
+            document.getElementById('weather-station-title').textContent = shaTinTemp
+              ? '沙田測站 · 近馬鞍山富寶花園'
+              : `${chosenTemp.place} · 天文台即時天氣`;
+          }
+
+          const humVal = data.humidity && Array.isArray(data.humidity.data) && data.humidity.data[0]
+            ? data.humidity.data[0].value
+            : null;
+          if (humVal !== null && humVal !== undefined) {
+            document.getElementById('weather-humidity').textContent = `${humVal}%`;
+          }
+
+          const iconNum = (Array.isArray(data.icon) && data.icon.length > 0) ? data.icon[0] : 51;
+          if (iconBox) {
+            iconBox.innerHTML = buildWeatherIconSvg(iconNum);
+          }
+        }
+
+        const warnWrap = document.getElementById('weather-warnings');
+        if (warnSettled.status === 'fulfilled' && warnSettled.value && typeof warnSettled.value === 'object') {
+          const nowMs = Date.now();
+          const activeWarns = Object.values(warnSettled.value).filter(w => {
+            if (!w || typeof w !== 'object') return false;
+            if (w.actionCode === 'CANCEL') return false;
+            if (w.expireTime && new Date(w.expireTime).getTime() <= nowMs) return false;
+            return Boolean(w.name || w.type);
+          });
+
+          if (activeWarns.length > 0) {
+            warnWrap.innerHTML = activeWarns.map(w => {
+              const name = w.name || '';
+              const type = w.type || '';
+              const text = (type && !name.includes(type) && !type.includes(name))
+                ? `${type}${name}`
+                : (type.length >= name.length ? type : name);
+              return `<span class="warn-chip ${mapWarningClass(w.code)}">⚠ ${escapeHtml(text)}</span>`;
+            }).join('');
+          } else {
+            warnWrap.innerHTML = `<span class="warn-chip warn-calm">● 現時無生效天氣警告</span>`;
+          }
+        }
+      }
+
+      /* ========================================================================
+         9. 即時香港時鐘、20 秒平滑倒數條、螢幕常亮與全螢幕控制
+         ======================================================================== */
+      function updateDigitalClock() {
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const ss = String(now.getSeconds()).padStart(2, '0');
+
+        document.getElementById('clock-hm').textContent = `${hh}:${mm}`;
+        document.getElementById('clock-sec').textContent = `:${ss}`;
+
+        const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+        document.getElementById('clock-date').textContent =
+          `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 ${weekdays[now.getDay()]}`;
+      }
+
+      function startProgressLoop() {
+        const bar = document.getElementById('refresh-bar');
+        function step() {
+          const elapsed = Date.now() - lastBusRefreshMs;
+          const pct = Math.min(100, Math.max(0, (elapsed / REFRESH_INTERVAL_MS) * 100));
+          if (bar) bar.style.width = `${pct}%`;
+
+          if (elapsed >= REFRESH_INTERVAL_MS && !isRefreshingBus) {
+            refreshBusEtas(false);
+          }
+          requestAnimationFrame(step);
+        }
+        requestAnimationFrame(step);
+      }
+
+      let toastTimer = null;
+      function showToast(msg, isWarning) {
+        const wrap = document.getElementById('toast-container');
+        const msgEl = document.getElementById('toast-msg');
+        const dotEl = document.getElementById('toast-dot');
+        if (!wrap || !msgEl) return;
+
+        msgEl.textContent = msg;
+        dotEl.style.background = isWarning ? '#f59e0b' : '#10b981';
+        wrap.classList.add('is-shown');
+
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          wrap.classList.remove('is-shown');
+        }, 2800);
+      }
+
+      // 螢幕常亮 (Wake Lock API)
+      let wakeLockSentinel = null;
+      let wakeLockEnabled = false;
+
+      async function toggleWakeLock() {
+        const btn = document.getElementById('btn-wakelock');
+        const lbl = document.getElementById('wakelock-label');
+
+        if (!('wakeLock' in navigator)) {
+          showToast('此瀏覽器暫不支援螢幕常亮功能', true);
+          return;
+        }
+
+        if (wakeLockEnabled && wakeLockSentinel) {
+          try { await wakeLockSentinel.release(); } catch (e) {}
+          wakeLockSentinel = null;
+          wakeLockEnabled = false;
+          btn.classList.remove('is-active');
+          if (lbl) lbl.textContent = '螢幕常亮';
+          showToast('已關閉螢幕常亮');
+          return;
+        }
+
+        try {
+          wakeLockSentinel = await navigator.wakeLock.request('screen');
+          wakeLockEnabled = true;
+          btn.classList.add('is-active');
+          if (lbl) lbl.textContent = '常亮中';
+          showToast('已開啟螢幕常亮，看板不會自動休眠');
+
+          wakeLockSentinel.addEventListener('release', () => {
+            if (!wakeLockEnabled) {
+              btn.classList.remove('is-active');
+              if (lbl) lbl.textContent = '螢幕常亮';
+            }
+          });
+        } catch (err) {
+          wakeLockEnabled = false;
+          btn.classList.remove('is-active');
+          showToast('預覽框架限制螢幕常亮，於獨立分頁開啟即可使用', true);
+        }
+      }
+
+      document.addEventListener('visibilitychange', async () => {
+        if (document.visibilityState === 'visible') {
+          if (wakeLockEnabled && 'wakeLock' in navigator) {
+            try { wakeLockSentinel = await navigator.wakeLock.request('screen'); } catch (e) {}
+          }
+          if (Date.now() - lastBusRefreshMs > 12000) {
+            refreshBusEtas(false);
+          }
+        }
+      });
+
+      async function toggleFullscreen() {
+        try {
+          if (!document.fullscreenElement) {
+            await document.documentElement.requestFullscreen();
+          } else {
+            await document.exitFullscreen();
+          }
+        } catch (err) {
+          showToast('預覽視窗限制全螢幕，請於獨立瀏覽器分頁開啟', true);
+        }
+      }
+
+      /* ========================================================================
+         10. 啟動與事件綁定
+         ======================================================================== */
+      function bindUIEvents() {
+        const handleManualRefresh = () => {
+          refreshBusEtas(false);
+          refreshHkoWeather();
+          showToast('正在同步富寶花園 (MA303) 最新班次及天氣...');
+        };
+
+        document.getElementById('btn-refresh').addEventListener('click', handleManualRefresh);
+        document.getElementById('btn-conn-status').addEventListener('click', handleManualRefresh);
+        document.getElementById('btn-wakelock').addEventListener('click', toggleWakeLock);
+        document.getElementById('btn-fullscreen').addEventListener('click', toggleFullscreen);
+
+        document.getElementById('btn-reverify-stop').addEventListener('click', async () => {
+          safeStorage.removeItem(CACHE_KEY_MA303);
+          showToast('正在重新核對富寶花園 (MA303) 官方站柱編號...');
+          await refreshBusEtas(true);
+        });
+      }
+
+      async function initDashboard() {
+        updateDigitalClock();
+        setInterval(updateDigitalClock, 1000);
+
+        bindUIEvents();
+        renderLoadingSkeletonGrid();
+
+        // 啟動天文台沙田天氣讀取 (每 5 分鐘自動更新)
+        refreshHkoWeather();
+        setInterval(refreshHkoWeather, 5 * 60 * 1000);
+
+        // 解析富寶花園 MA303 站柱並載入 87D / 87K / 86K 未來 3 班車
+        await refreshBusEtas(false);
+        startProgressLoop();
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initDashboard);
+      } else {
+        initDashboard();
+      }
+    })();
+  </script>
+</body>
+</html>
